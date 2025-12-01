@@ -1,0 +1,279 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { generateCrosswordLogic, normalize } from './utils';
+import { GameState, PlacedWord, FlyingLetter } from './types';
+import CrosswordGrid from './components/CrosswordGrid';
+import WordWheel from './components/WordWheel';
+
+function App() {
+    const [gameState, setGameState] = useState<GameState | null>(null);
+    const [solvedWords, setSolvedWords] = useState<Set<string>>(new Set());
+    const [lastSolvedIds, setLastSolvedIds] = useState<string[]>([]);
+    const [showClues, setShowClues] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
+    const [flyingLetters, setFlyingLetters] = useState<FlyingLetter[]>([]);
+
+    const startNewGame = useCallback(() => {
+        setIsLoading(true);
+        // Small timeout to allow UI to show loading state if needed
+        setTimeout(() => {
+            const newState = generateCrosswordLogic();
+            if (newState) {
+                setGameState(newState);
+                setSolvedWords(new Set());
+                setLastSolvedIds([]);
+                setShowClues(false);
+                setFlyingLetters([]);
+            }
+            setIsLoading(false);
+        }, 50);
+    }, []);
+
+    useEffect(() => {
+        startNewGame();
+    }, [startNewGame]);
+
+    const handleWordSubmit = (wordAttempt: string, indicesFromWheel: number[]) => {
+        if (!gameState) return false;
+
+        let foundWords: PlacedWord[] = [];
+        const newSolved = new Set(solvedWords);
+        let newlySolvedIds: string[] = [];
+
+        // Find all instances of this word in the grid
+        gameState.words.forEach(w => {
+            if (w.normalized === wordAttempt) {
+                const wordId = `${w.dir}-${w.x}-${w.y}-${w.wordObj.palabra}`;
+                if (!newSolved.has(wordId)) {
+                    foundWords.push(w);
+                    newlySolvedIds.push(wordId);
+                    newSolved.add(wordId);
+                } else {
+                     // Already solved, but we return true for feedback
+                     foundWords.push(w); 
+                }
+            }
+        });
+
+        if (foundWords.length > 0) {
+            // Trigger Animation
+            const newFlyingLetters: FlyingLetter[] = [];
+            
+            // For every instance of the word found in the grid (usually just 1)
+            foundWords.forEach(w => {
+                const wordId = `${w.dir}-${w.x}-${w.y}-${w.wordObj.palabra}`;
+                // Only animate if it's new
+                if (!newlySolvedIds.includes(wordId)) return;
+
+                for (let i = 0; i < w.normalized.length; i++) {
+                    const char = w.normalized[i];
+                    const wheelIndex = indicesFromWheel[i];
+                    const wheelEl = document.getElementById(`wheel-letter-${wheelIndex}`);
+                    
+                    const cx = (w.dir === 'H' ? w.x + i : w.x);
+                    const cy = (w.dir === 'V' ? w.y + i : w.y);
+                    const cellEl = document.getElementById(`cell-${cx}-${cy}`);
+
+                    if (wheelEl && cellEl) {
+                        const startRect = wheelEl.getBoundingClientRect();
+                        const endRect = cellEl.getBoundingClientRect();
+
+                        newFlyingLetters.push({
+                            id: `fly-${Date.now()}-${i}-${cx}-${cy}`,
+                            char: char.toUpperCase(),
+                            startX: startRect.left,
+                            startY: startRect.top,
+                            endX: endRect.left,
+                            endY: endRect.top,
+                            delay: i * 80 // Faster flying delay
+                        });
+                    }
+                }
+            });
+
+            if (newFlyingLetters.length > 0) {
+                setFlyingLetters(prev => [...prev, ...newFlyingLetters]);
+
+                // Wait for animation to finish before showing the letters in the grid
+                const totalAnimationTime = (newFlyingLetters.length * 80) + 500;
+                
+                setTimeout(() => {
+                    setSolvedWords(newSolved);
+                    setLastSolvedIds(newlySolvedIds);
+                    setFlyingLetters([]); // Clear animation items
+                }, totalAnimationTime);
+            } else {
+                setSolvedWords(newSolved);
+            }
+
+            return true;
+        }
+
+        return false;
+    };
+
+    const handleSolveBaseWord = () => {
+        if (!gameState) return;
+        const baseWord = gameState.words[0]; 
+        const wordId = `${baseWord.dir}-${baseWord.x}-${baseWord.y}-${baseWord.wordObj.palabra}`;
+        setSolvedWords(prev => new Set(prev).add(wordId));
+        setLastSolvedIds([wordId]);
+    };
+
+    const allSolved = gameState && gameState.words.length === solvedWords.size;
+
+    return (
+        <div className="min-h-screen bg-slate-100 flex flex-col font-sans text-slate-800 relative">
+            
+            {/* Animation Overlay */}
+            {flyingLetters.map((item) => (
+                <div
+                    key={item.id}
+                    className="fixed z-50 flex items-center justify-center bg-purple-600 text-white rounded-full font-bold shadow-lg pointer-events-none"
+                    style={{
+                        width: '40px', 
+                        height: '40px',
+                        left: 0,
+                        top: 0,
+                        transform: `translate(${item.startX}px, ${item.startY}px)`,
+                        animation: `flyToTarget 0.5s ease-in-out forwards ${item.delay}ms`,
+                    }}
+                >
+                    <style>{`
+                        @keyframes flyToTarget {
+                            0% {
+                                transform: translate(${item.startX}px, ${item.startY}px) scale(1);
+                            }
+                            90% {
+                                transform: translate(${item.endX}px, ${item.endY}px) scale(0.8);
+                                opacity: 1;
+                            }
+                            100% {
+                                transform: translate(${item.endX}px, ${item.endY}px) scale(0.8);
+                                opacity: 0;
+                            }
+                        }
+                    `}</style>
+                    {item.char}
+                </div>
+            ))}
+
+            {/* Header */}
+            <header className="bg-purple-700 text-white p-4 shadow-md flex justify-between items-center z-10">
+                <h1 className="text-xl md:text-2xl font-bold tracking-tight">Crossword Anagram</h1>
+                <button 
+                    onClick={startNewGame}
+                    className="bg-white text-purple-700 px-4 py-2 rounded-full font-bold text-sm hover:bg-purple-100 transition-transform active:scale-95 shadow-sm"
+                >
+                    🔄 Nuevo Juego
+                </button>
+            </header>
+
+            {/* Main Content */}
+            <main className="flex-1 overflow-y-auto w-full max-w-6xl mx-auto p-4 flex flex-col md:flex-row gap-8 items-start justify-center">
+                
+                {isLoading ? (
+                    <div className="flex flex-col items-center justify-center w-full h-64 text-slate-500">
+                        <div className="w-12 h-12 border-4 border-purple-300 border-t-purple-600 rounded-full animate-spin mb-4"></div>
+                        <p>Generando crucigrama...</p>
+                    </div>
+                ) : !gameState ? (
+                    <div className="text-center w-full text-red-500">Error al generar. Intenta de nuevo.</div>
+                ) : (
+                    <>
+                        {/* Left Column: Grid */}
+                        <div className="flex-1 flex flex-col items-center w-full">
+                            <CrosswordGrid 
+                                gameState={gameState} 
+                                solvedWords={solvedWords} 
+                                lastSolvedIds={lastSolvedIds}
+                            />
+                            
+                            {allSolved && (
+                                <div className="mt-6 bg-green-100 text-green-800 px-6 py-4 rounded-xl border border-green-200 shadow-sm text-center animate-bounce">
+                                    <h2 className="text-2xl font-bold mb-2">¡Felicidades! 🎉</h2>
+                                    <p>Has completado el crucigrama.</p>
+                                    <button 
+                                        onClick={startNewGame}
+                                        className="mt-3 bg-green-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-green-700"
+                                    >
+                                        Siguiente Nivel
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Right Column: Controls & Wheel */}
+                        <div className="flex-none w-full md:w-80 flex flex-col items-center gap-6">
+                            
+                            {/* Word Wheel - Moved down with mt-16 */}
+                            <div className="mt-16 mb-4">
+                                <WordWheel 
+                                    baseWord={gameState.baseWordNormalized} 
+                                    onWordSubmit={handleWordSubmit}
+                                    onShake={() => {}}
+                                />
+                            </div>
+
+                            {/* Clues Panel */}
+                            <div className="w-full bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                                <div className="p-4 bg-purple-50 border-b border-purple-100 flex justify-between items-center">
+                                    <button 
+                                        onClick={handleSolveBaseWord}
+                                        className="text-xs font-bold text-purple-700 hover:underline"
+                                    >
+                                        💡 Pista Palabra Base
+                                    </button>
+                                    <button 
+                                        onClick={() => setShowClues(!showClues)}
+                                        className="text-sm font-bold text-slate-600 hover:text-purple-600 flex items-center gap-1"
+                                    >
+                                        {showClues ? '🙈 Ocultar' : '👀 Ver Pistas'}
+                                    </button>
+                                </div>
+                                
+                                {showClues && (
+                                    <div className="p-4 max-h-60 overflow-y-auto space-y-4">
+                                        <div>
+                                            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Horizontales</h3>
+                                            <ul className="space-y-2">
+                                                {gameState.words.filter(w => w.dir === 'H').map((w, i) => {
+                                                     const wordId = `${w.dir}-${w.x}-${w.y}-${w.wordObj.palabra}`;
+                                                     const isSolved = solvedWords.has(wordId);
+                                                     const globalIndex = gameState.words.indexOf(w) + 1;
+                                                     return (
+                                                        <li key={i} className={`text-sm ${isSolved ? 'text-green-600 line-through decoration-2' : 'text-slate-700'}`}>
+                                                            <span className="inline-block bg-slate-200 text-slate-600 text-xs font-bold rounded px-1.5 mr-2">{globalIndex}</span>
+                                                            {w.wordObj.traduccion_ingles}
+                                                        </li>
+                                                     );
+                                                })}
+                                            </ul>
+                                        </div>
+                                        <div>
+                                            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Verticales</h3>
+                                            <ul className="space-y-2">
+                                                {gameState.words.filter(w => w.dir === 'V').map((w, i) => {
+                                                     const wordId = `${w.dir}-${w.x}-${w.y}-${w.wordObj.palabra}`;
+                                                     const isSolved = solvedWords.has(wordId);
+                                                     const globalIndex = gameState.words.indexOf(w) + 1;
+                                                     return (
+                                                        <li key={i} className={`text-sm ${isSolved ? 'text-green-600 line-through decoration-2' : 'text-slate-700'}`}>
+                                                            <span className="inline-block bg-slate-200 text-slate-600 text-xs font-bold rounded px-1.5 mr-2">{globalIndex}</span>
+                                                            {w.wordObj.traduccion_ingles}
+                                                        </li>
+                                                     );
+                                                })}
+                                            </ul>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </>
+                )}
+            </main>
+        </div>
+    );
+}
+
+export default App;
