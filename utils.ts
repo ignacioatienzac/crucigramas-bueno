@@ -1,12 +1,40 @@
 import { PlacedWord, WordEntry, GameState } from './types';
 import { VOCABULARIO } from './data';
 
+// --- SEEDED RNG LOGIC ---
+class SeededRNG {
+    private seed: number;
+
+    constructor(seed: number) {
+        this.seed = seed;
+    }
+
+    // Simple Linear Congruential Generator
+    next(): number {
+        this.seed = (this.seed * 9301 + 49297) % 233280;
+        return this.seed / 233280;
+    }
+}
+
+// Helper to convert date string "YYYY-MM-DD" to a numeric seed
+export function dateStringToSeed(dateStr: string): number {
+    let hash = 0;
+    for (let i = 0; i < dateStr.length; i++) {
+        const char = dateStr.charCodeAt(i);
+        hash = ((hash << 5) - hash) + char;
+        hash = hash & hash; // Convert to 32bit integer
+    }
+    return Math.abs(hash);
+}
+
 export function normalize(str: string) {
     return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
-function getRandomElement<T>(arr: T[]): T {
-    return arr[Math.floor(Math.random() * arr.length)];
+// Updated to accept an optional RNG function
+function getRandomElement<T>(arr: T[], rng?: () => number): T {
+    const randomVal = rng ? rng() : Math.random();
+    return arr[Math.floor(randomVal * arr.length)];
 }
 
 function getCharFrequency(str: string): Record<string, number> {
@@ -17,10 +45,12 @@ function getCharFrequency(str: string): Record<string, number> {
     return freq;
 }
 
-export function shuffleArray<T>(array: T[]): T[] {
+// Updated to accept an optional RNG function
+export function shuffleArray<T>(array: T[], rng?: () => number): T[] {
     const newArr = [...array];
     for (let i = newArr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const randomVal = rng ? rng() : Math.random();
+        const j = Math.floor(randomVal * (i + 1));
         [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
     }
     return newArr;
@@ -104,9 +134,24 @@ function canPlaceWord(candidateWord: string, x: number, y: number, dir: 'H' | 'V
     return true;
 }
 
-export function generateCrosswordLogic(): GameState | null {
+/**
+ * Generate crossword logic.
+ * @param dateSeedStr Optional date string "YYYY-MM-DD". If provided, generates a deterministic puzzle for that day.
+ */
+export function generateCrosswordLogic(dateSeedStr?: string): GameState | null {
+    // Setup RNG
+    let rng: () => number;
+    
+    if (dateSeedStr) {
+        const seed = dateStringToSeed(dateSeedStr);
+        const seededGen = new SeededRNG(seed);
+        rng = () => seededGen.next();
+    } else {
+        rng = () => Math.random();
+    }
+
     const singleWords = VOCABULARIO.filter(v => !v.palabra.includes(" ") && !v.palabra.includes("?"));
-    // Modified line: filter words with length between 7 and 10 inclusive
+    // Filter words with length between 7 and 10 inclusive
     const longWords = singleWords.filter(v => v.palabra.length >= 7 && v.palabra.length <= 10); 
     
     if (longWords.length === 0) return null;
@@ -117,7 +162,7 @@ export function generateCrosswordLogic(): GameState | null {
     while (attempt < MAX_ATTEMPTS) {
         attempt++;
         
-        const baseWordObj = getRandomElement(longWords);
+        const baseWordObj = getRandomElement(longWords, rng);
         const baseWord = normalize(baseWordObj.palabra);
         const baseFreq = getCharFrequency(baseWord);
 
@@ -148,7 +193,7 @@ export function generateCrosswordLogic(): GameState | null {
         
         while (intersectCount < 4 && retries < 100) {
             retries++;
-            const candidateObj = getRandomElement(validPool);
+            const candidateObj = getRandomElement(validPool, rng);
             if (usedWords.has(candidateObj.palabra)) continue;
 
             const candNorm = normalize(candidateObj.palabra);
@@ -164,7 +209,7 @@ export function generateCrosswordLogic(): GameState | null {
             }
 
             if (validPlacements.length > 0) {
-                const pos = getRandomElement(validPlacements);
+                const pos = getRandomElement(validPlacements, rng);
                 if (canPlaceWord(candNorm, pos.x, pos.y, 'V', placedWords)) {
                     placedWords.push({
                         wordObj: candidateObj,
@@ -189,10 +234,10 @@ export function generateCrosswordLogic(): GameState | null {
         while (secondaryCount < 3 && secRetries < 200) {
             secRetries++;
             if (verticalWords.length === 0) break;
-            const anchorWord = getRandomElement(verticalWords);
+            const anchorWord = getRandomElement(verticalWords, rng);
             const anchorLen = anchorWord.normalized.length;
 
-            const candidateObj = getRandomElement(validPool);
+            const candidateObj = getRandomElement(validPool, rng);
             if (usedWords.has(candidateObj.palabra)) continue;
             const candNorm = normalize(candidateObj.palabra);
 
@@ -211,7 +256,7 @@ export function generateCrosswordLogic(): GameState | null {
             }
 
             if (validSecPlacements.length > 0) {
-                const pos = getRandomElement(validSecPlacements);
+                const pos = getRandomElement(validSecPlacements, rng);
                 if (canPlaceWord(candNorm, pos.x, pos.y, 'H', placedWords)) {
                     placedWords.push({
                         wordObj: candidateObj,

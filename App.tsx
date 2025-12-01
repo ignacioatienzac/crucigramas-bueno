@@ -3,6 +3,10 @@ import { generateCrosswordLogic, normalize } from './utils';
 import { GameState, PlacedWord, FlyingLetter } from './types';
 import CrosswordGrid from './components/CrosswordGrid';
 import WordWheel from './components/WordWheel';
+import Header from './components/Header';
+import Footer from './components/Footer';
+import CalendarButton from './components/CalendarButton';
+import { playSound } from './audio';
 
 function App() {
     const [gameState, setGameState] = useState<GameState | null>(null);
@@ -11,12 +15,17 @@ function App() {
     const [showClues, setShowClues] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [flyingLetters, setFlyingLetters] = useState<FlyingLetter[]>([]);
+    
+    // Date state: undefined means "Random Mode", string means "Daily Mode"
+    const [gameDateStr, setGameDateStr] = useState<string | undefined>(undefined);
 
-    const startNewGame = useCallback(() => {
+    const startNewGame = useCallback((dateStr?: string) => {
         setIsLoading(true);
+        setGameDateStr(dateStr); // If undefined, it's random
+
         // Small timeout to allow UI to show loading state if needed
         setTimeout(() => {
-            const newState = generateCrosswordLogic();
+            const newState = generateCrosswordLogic(dateStr);
             if (newState) {
                 setGameState(newState);
                 setSolvedWords(new Set());
@@ -28,9 +37,22 @@ function App() {
         }, 50);
     }, []);
 
+    // Initial load: Start with Today's game or Random? 
+    // Let's start with Random as per original flow, or Today if we want Daily focus.
+    // Let's stick to initial random load to not change default behavior abruptly, 
+    // unless user selects calendar.
     useEffect(() => {
-        startNewGame();
+        startNewGame(); 
     }, [startNewGame]);
+
+    const handleCalendarSelect = (dateStr: string) => {
+        startNewGame(dateStr);
+    };
+
+    const handleRandomGame = () => {
+        playSound('newGame');
+        startNewGame(undefined); // undefined triggers random seed
+    };
 
     const handleWordSubmit = (wordAttempt: string, indicesFromWheel: number[]) => {
         if (!gameState) return false;
@@ -55,6 +77,9 @@ function App() {
         });
 
         if (foundWords.length > 0) {
+            // Correct word found
+            playSound('correct');
+
             // Trigger Animation
             const newFlyingLetters: FlyingLetter[] = [];
             
@@ -113,22 +138,35 @@ function App() {
 
     const handleSolveBaseWord = () => {
         if (!gameState) return;
+        playSound('hint');
         const baseWord = gameState.words[0]; 
         const wordId = `${baseWord.dir}-${baseWord.x}-${baseWord.y}-${baseWord.wordObj.palabra}`;
         setSolvedWords(prev => new Set(prev).add(wordId));
         setLastSolvedIds([wordId]);
     };
 
+    const toggleClues = () => {
+        if (!showClues) playSound('hint');
+        setShowClues(!showClues);
+    };
+
     const allSolved = gameState && gameState.words.length === solvedWords.size;
+
+    // Formatting title based on mode
+    const gameTitle = gameDateStr 
+        ? `Juego del ${new Date(gameDateStr).toLocaleDateString('es-ES', {day: 'numeric', month: 'long'})}`
+        : "Juego Aleatorio";
 
     return (
         <div className="min-h-screen bg-slate-100 flex flex-col font-sans text-slate-800 relative">
             
+            <Header />
+
             {/* Animation Overlay */}
             {flyingLetters.map((item) => (
                 <div
                     key={item.id}
-                    className="fixed z-50 flex items-center justify-center bg-purple-600 text-white rounded-full font-bold shadow-lg pointer-events-none"
+                    className="fixed z-50 flex items-center justify-center bg-[#c0392b] text-white rounded-full font-bold shadow-lg pointer-events-none"
                     style={{
                         width: '40px', 
                         height: '40px',
@@ -157,23 +195,33 @@ function App() {
                 </div>
             ))}
 
-            {/* Header */}
-            <header className="bg-purple-700 text-white p-4 shadow-md flex justify-between items-center z-10">
-                <h1 className="text-xl md:text-2xl font-bold tracking-tight">Crossword Anagram</h1>
-                <button 
-                    onClick={startNewGame}
-                    className="bg-white text-purple-700 px-4 py-2 rounded-full font-bold text-sm hover:bg-purple-100 transition-transform active:scale-95 shadow-sm"
-                >
-                    🔄 Nuevo Juego
-                </button>
-            </header>
+            {/* Game Title / Controls within Game Section */}
+            <div className="container mx-auto px-4 py-6 flex flex-wrap justify-between items-center gap-4">
+                 <div className="flex items-center gap-2">
+                    <h2 className="text-xl md:text-2xl font-bold tracking-tight text-slate-700">{gameTitle}</h2>
+                 </div>
+                 
+                 <div className="flex items-center gap-2">
+                     <CalendarButton 
+                        onSelectDate={handleCalendarSelect} 
+                        currentSelectedDate={gameDateStr}
+                     />
+                     <button 
+                        onClick={handleRandomGame}
+                        className="bg-[#c0392b] text-white px-4 py-2 rounded-full font-bold text-sm hover:bg-[#a93226] transition-transform active:scale-95 shadow-md flex items-center gap-2"
+                    >
+                        <span>🔄</span>
+                        <span className="hidden md:inline">Aleatorio</span>
+                    </button>
+                 </div>
+            </div>
 
             {/* Main Content */}
             <main className="flex-1 overflow-y-auto w-full max-w-6xl mx-auto p-4 flex flex-col md:flex-row gap-8 items-start justify-center">
                 
                 {isLoading ? (
                     <div className="flex flex-col items-center justify-center w-full h-64 text-slate-500">
-                        <div className="w-12 h-12 border-4 border-purple-300 border-t-purple-600 rounded-full animate-spin mb-4"></div>
+                        <div className="w-12 h-12 border-4 border-red-200 border-t-[#c0392b] rounded-full animate-spin mb-4"></div>
                         <p>Generando crucigrama...</p>
                     </div>
                 ) : !gameState ? (
@@ -192,12 +240,14 @@ function App() {
                                 <div className="mt-6 bg-green-100 text-green-800 px-6 py-4 rounded-xl border border-green-200 shadow-sm text-center animate-bounce">
                                     <h2 className="text-2xl font-bold mb-2">¡Felicidades! 🎉</h2>
                                     <p>Has completado el crucigrama.</p>
-                                    <button 
-                                        onClick={startNewGame}
-                                        className="mt-3 bg-green-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-green-700"
-                                    >
-                                        Siguiente Nivel
-                                    </button>
+                                    <div className="flex justify-center gap-4 mt-3">
+                                        <button 
+                                            onClick={handleRandomGame}
+                                            className="bg-green-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-green-700"
+                                        >
+                                            Jugar otro nivel
+                                        </button>
+                                    </div>
                                 </div>
                             )}
                         </div>
@@ -216,16 +266,16 @@ function App() {
 
                             {/* Clues Panel */}
                             <div className="w-full bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                                <div className="p-4 bg-purple-50 border-b border-purple-100 flex justify-between items-center">
+                                <div className="p-4 bg-red-50 border-b border-red-100 flex justify-between items-center">
                                     <button 
                                         onClick={handleSolveBaseWord}
-                                        className="text-xs font-bold text-purple-700 hover:underline"
+                                        className="text-xs font-bold text-[#c0392b] hover:underline"
                                     >
                                         💡 Pista Palabra Base
                                     </button>
                                     <button 
-                                        onClick={() => setShowClues(!showClues)}
-                                        className="text-sm font-bold text-slate-600 hover:text-purple-600 flex items-center gap-1"
+                                        onClick={toggleClues}
+                                        className="text-sm font-bold text-slate-600 hover:text-[#c0392b] flex items-center gap-1"
                                     >
                                         {showClues ? '🙈 Ocultar' : '👀 Ver Pistas'}
                                     </button>
@@ -272,6 +322,8 @@ function App() {
                     </>
                 )}
             </main>
+
+            <Footer />
         </div>
     );
 }

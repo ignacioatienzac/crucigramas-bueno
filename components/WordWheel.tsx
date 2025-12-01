@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { shuffleArray } from '../utils';
+import { playSound } from '../audio';
 
 interface WordWheelProps {
     baseWord: string;
@@ -100,6 +101,7 @@ const WordWheel: React.FC<WordWheelProps> = ({ baseWord, onWordSubmit, onShake }
             setSelectedIndices([]);
         } else {
             // Error effect
+            playSound('incorrect');
             setFeedbackMessage("La palabra no está en el crucigrama");
             const newShakeSet = new Set(selectedIndices);
             setShakeIndices(newShakeSet);
@@ -198,7 +200,7 @@ const WordWheel: React.FC<WordWheelProps> = ({ baseWord, onWordSubmit, onShake }
                             id={`wheel-letter-${index}`}
                             data-index={index}
                             className={`absolute ${letterSizeClass} rounded-full flex items-center justify-center font-bold shadow-md cursor-pointer transition-transform duration-100 z-20 
-                                ${isSelected ? 'bg-purple-600 text-white scale-110' : 'bg-white text-purple-600'}
+                                ${isSelected ? 'bg-[#c0392b] text-white scale-110' : 'bg-white text-[#c0392b]'}
                                 ${isShaking ? 'animate-shake bg-red-600 text-white' : ''}
                             `}
                             style={{ 
